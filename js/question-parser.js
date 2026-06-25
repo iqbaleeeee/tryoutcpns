@@ -117,7 +117,7 @@ const QuestionParser = (() => {
 
     // Split by PEMBAHASAN
     // Find where the PEMBAHASAN section begins. We look for "PEMBAHASAN" followed by some header text and then a question number or "Jawaban"
-    const match = text.match(/\b(PEMBAHASAN\b.*?(?=\s*(?:\d{1,3}\s*[.)]|Jawaban\b)))/i);
+    const match = text.match(/\b(PEMBAHASAN\b[\s\S]*?(?=\s*(?:\d{1,3}\s*[.)]|Jawaban\b|\(\s*[A-Ea-e]\s*\))))/i);
     
     if (match) {
       const idx = text.indexOf(match[1]);
@@ -156,6 +156,9 @@ const QuestionParser = (() => {
    */
   function parseQuestions(text) {
     const questions = [];
+    
+    // Force newlines before options (A. B. C. D. E.) that might be inline due to columns
+    text = text.replace(/(\s+)([A-Ea-e]\s*[.)])/g, '\n$2');
     
     // Strategy 1: Split by question number pattern
     // Match: "1." or "1)" or "1 ." at start of line or after whitespace
@@ -207,14 +210,8 @@ const QuestionParser = (() => {
       if (optionMatch && currentQuestion) {
         const label = optionMatch[1].toUpperCase();
         
-        // Validate sequential options
-        const lastOption = currentQuestion.options.length > 0
-          ? currentQuestion.options[currentQuestion.options.length - 1].label
-          : String.fromCharCode('A'.charCodeAt(0) - 1);
-        
-        const expectedLabel = String.fromCharCode(lastOption.charCodeAt(0) + 1);
-        
-        if (label === expectedLabel || (label === 'A' && currentQuestion.options.length === 0)) {
+        // Allow any A-E option as long as it's not already added
+        if (!currentQuestion.options.find(o => o.label === label)) {
           currentOption = { label, text: optionMatch[2] || '' };
           currentQuestion.options.push(currentOption);
           continue;
@@ -255,6 +252,8 @@ const QuestionParser = (() => {
       // Remove trailing "Jawaban X" from option text
       opt.text = opt.text.replace(/\s*[Jj]awaban\s*[:.]?\s*[A-Ea-e]\s*$/, '').trim();
     });
+    // Sort options A, B, C, D, E (in case they were added out of order due to columns)
+    q.options.sort((a, b) => a.label.localeCompare(b.label));
     delete q._rawLines;
   }
 
@@ -312,8 +311,8 @@ const QuestionParser = (() => {
         continue;
       }
 
-      // Check for standalone "Jawaban X"
-      const jawabanMatch = trimmed.match(/^[Jj]awaban\s*[:.]?\s*([A-Ea-e])$/);
+      // Check for standalone "Jawaban X" or "( A )"
+      const jawabanMatch = trimmed.match(/^[Jj]awaban\s*[:.]?\s*([A-Ea-e])$/i) || trimmed.match(/^\(\s*([A-Ea-e])\s*\)$/i);
       if (jawabanMatch && currentNum !== null) {
         currentExplanation += ' ' + trimmed;
         saveAnswer(keys, currentNum, currentExplanation);
@@ -326,8 +325,8 @@ const QuestionParser = (() => {
       if (currentNum !== null) {
         currentExplanation += ' ' + trimmed;
       } else {
-        // Not in a numbered block - check for "Jawaban X" patterns
-        const inlineJawaban = trimmed.match(/[Jj]awaban\s*[:.]?\s*([A-Ea-e])/);
+        // Not in a numbered block - check for "Jawaban X" or "( A )" patterns
+        const inlineJawaban = trimmed.match(/[Jj]awaban\s*[:.]?\s*([A-Ea-e])/i) || trimmed.match(/\(\s*([A-Ea-e])\s*\)/i);
         if (inlineJawaban) {
           // Might be a continuation - try to figure out the number
         }
@@ -339,12 +338,12 @@ const QuestionParser = (() => {
       saveAnswer(keys, currentNum, currentExplanation);
     }
 
-    // Also try a simpler pattern: find all "Jawaban X" occurrences and number them
+    // Also try a simpler pattern: find all "Jawaban X" or "( A )" occurrences and number them
     if (Object.keys(keys).length === 0) {
-      const allJawaban = text.match(/[Jj]awaban\s*[:.]?\s*([A-Ea-e])/g);
+      const allJawaban = text.match(/[Jj]awaban\s*[:.]?\s*[A-Ea-e]|\(\s*[A-Ea-e]\s*\)/gi);
       if (allJawaban) {
         allJawaban.forEach((match, idx) => {
-          const answer = match.match(/[A-Ea-e]$/i)[0].toUpperCase();
+          const answer = match.match(/[A-Ea-e]/i)[0].toUpperCase();
           keys[idx + 1] = { answer, explanation: null };
         });
       }
@@ -357,12 +356,13 @@ const QuestionParser = (() => {
    * Extract answer from explanation text and save
    */
   function saveAnswer(keys, num, explanationText) {
-    const jawabanMatch = explanationText.match(/[Jj]awaban\s*[:.]?\s*([A-Ea-e])/);
+    const jawabanMatch = explanationText.match(/[Jj]awaban\s*[:.]?\s*([A-Ea-e])/i) || explanationText.match(/\(\s*([A-Ea-e])\s*\)/i);
     if (jawabanMatch) {
       const answer = jawabanMatch[1].toUpperCase();
-      // Clean explanation: remove the "Jawaban X" part
+      // Clean explanation: remove the "Jawaban X" or "( A )" part
       let explanation = explanationText
-        .replace(/[Jj]awaban\s*[:.]?\s*[A-Ea-e]/g, '')
+        .replace(/[Jj]awaban\s*[:.]?\s*[A-Ea-e]/gi, '')
+        .replace(/\(\s*[A-Ea-e]\s*\)/gi, '')
         .trim()
         .replace(/\s+/g, ' ');
       
@@ -378,6 +378,10 @@ const QuestionParser = (() => {
    * For PDFs where normal parsing fails
    */  function aggressiveParse(text) {
     const questions = [];
+    
+    // Force newlines before options that might be inline
+    text = text.replace(/(\s+)([A-Ea-e]\s*[.)])/g, '\n$2');
+    
     const lines = text.split('\n');
     
     let currentQ = null;
@@ -419,12 +423,9 @@ const QuestionParser = (() => {
       const oMatch = trimmed.match(/^([A-Ea-e])\s*[.)]\s*(.*)/);
       if (oMatch && currentQ) {
         const label = oMatch[1].toUpperCase();
-        const lastLabel = currentQ.options.length > 0
-          ? currentQ.options[currentQ.options.length - 1].label
-          : String.fromCharCode('A'.charCodeAt(0) - 1);
-        const expected = String.fromCharCode(lastLabel.charCodeAt(0) + 1);
         
-        if (label === expected || (label === 'A' && currentQ.options.length === 0)) {
+        // Allow any A-E option not yet added
+        if (!currentQ.options.find(o => o.label === label)) {
           currentOpt = { label, text: oMatch[2] || '' };
           currentQ.options.push(currentOpt);
           continue;

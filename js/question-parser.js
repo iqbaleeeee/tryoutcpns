@@ -116,22 +116,20 @@ const QuestionParser = (() => {
     ];
 
     // Split by PEMBAHASAN
-    const pembahasanPattern = /(?:^|\n)\s*PEMBAHASAN\s*(?:\d+)?\s*\n/gi;
-    const parts = text.split(pembahasanPattern);
-
-    if (parts.length > 1) {
-      // First part is soal, rest are pembahasan
-      soalSections.push({ text: parts[0], category: null });
-      for (let i = 1; i < parts.length; i++) {
-        pembahasanSections.push({ text: parts[i], category: null });
-      }
+    // Find where the PEMBAHASAN section begins. We look for "PEMBAHASAN" followed by some header text and then a question number or "Jawaban"
+    const match = text.match(/\b(PEMBAHASAN\b.*?(?=\s*(?:\d{1,3}\s*[.)]|Jawaban\b)))/i);
+    
+    if (match) {
+      const idx = text.indexOf(match[1]);
+      const soalPart = text.substring(0, idx);
+      const pembahasanPart = text.substring(idx);
+      soalSections.push({ text: soalPart, category: null });
+      pembahasanSections.push({ text: pembahasanPart, category: null });
     } else {
-      // No clear split - check for inline "Jawaban X" pattern
-      // If we find many "Jawaban [A-E]" patterns, the answers might be inline
+      // Fallback: check for inline "Jawaban X" pattern
       const jawabanMatches = text.match(/[Jj]awaban\s*[:.]?\s*[A-Ea-e]/g);
       
       if (jawabanMatches && jawabanMatches.length > 3) {
-        // Has inline answers - treat whole text as having both
         soalSections.push({ text: text, category: null });
         pembahasanSections.push({ text: text, category: null });
       } else {
@@ -288,6 +286,9 @@ const QuestionParser = (() => {
    * Format: "1. [explanation text] ... Jawaban C"
    */
   function parsePembahasan(text) {
+    // Force newlines before numbers to handle merged text
+    text = text.replace(/(\s+)(\d{1,3}\s*[.)])/g, '\n$2');
+    
     const keys = {};
     const lines = text.split('\n');
     

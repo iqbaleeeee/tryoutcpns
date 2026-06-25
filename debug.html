@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html>
+<head><title>PDF Debug</title></head>
+<body style="background:#111;color:#eee;font-family:monospace;padding:20px;">
+<h2>PDF Text Extraction Debug</h2>
+<input type="file" id="f" accept=".pdf" style="margin:20px 0;font-size:16px;">
+<div id="status"></div>
+<pre id="output" style="white-space:pre-wrap;word-break:break-all;max-height:80vh;overflow:auto;background:#222;padding:15px;border-radius:8px;font-size:12px;"></pre>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+document.getElementById('f').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  
+  const status = document.getElementById('status');
+  const output = document.getElementById('output');
+  status.textContent = 'Loading PDF...';
+  
+  try {
+    const ab = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({data: ab}).promise;
+    status.textContent = `PDF loaded: ${pdf.numPages} pages. Extracting...`;
+    
+    let fullText = '';
+    
+    // Extract first 5 pages to see format
+    const maxPages = Math.min(pdf.numPages, 30);
+    
+    for (let i = 1; i <= maxPages; i++) {
+      const page = await pdf.getPage(i);
+      const tc = await page.getTextContent();
+      const viewport = page.getViewport({scale:1});
+      const pageW = viewport.width;
+      const midX = pageW / 2;
+      
+      // Group items by position
+      const items = tc.items.filter(it => it.str.trim());
+      
+      if (items.length === 0) {
+        fullText += `\n=== PAGE ${i} (NO TEXT - might be scanned image) ===\n`;
+        continue;
+      }
+      
+      // Detect columns
+      const leftItems = [];
+      const rightItems = [];
+      
+      items.forEach(it => {
+        const x = it.transform[4];
+        const y = it.transform[5];
+        if (x + (it.width||0)/2 < midX) {
+          leftItems.push({str: it.str, x, y, w: it.width||0});
+        } else {
+          rightItems.push({str: it.str, x, y, w: it.width||0});
+        }
+      });
+      
+      const sortItems = (arr) => {
+        arr.sort((a,b) => Math.abs(b.y - a.y) > 3 ? b.y - a.y : a.x - b.x);
+        let text = '';
+        let lastY = null;
+        for (const it of arr) {
+          if (lastY !== null && Math.abs(it.y - lastY) > 3) text += '\n';
+          else if (text && !text.endsWith(' ') && !text.endsWith('\n')) text += ' ';
+          text += it.str;
+          lastY = it.y;
+        }
+        return text;
+      };
+      
+      const leftText = sortItems(leftItems);
+      const rightText = sortItems(rightItems);
+      
+      fullText += `\n=== PAGE ${i} (Left: ${leftItems.length} items, Right: ${rightItems.length} items) ===\n`;
+      fullText += `--- LEFT COLUMN ---\n${leftText}\n`;
+      fullText += `--- RIGHT COLUMN ---\n${rightText}\n`;
+      
+      status.textContent = `Extracting page ${i}/${maxPages}...`;
+    }
+    
+    output.textContent = fullText;
+    status.textContent = `Done! Extracted ${maxPages} pages. Check the text below.`;
+    
+  } catch(err) {
+    status.textContent = 'Error: ' + err.message;
+    console.error(err);
+  }
+};
+</script>
+</body>
+</html>
